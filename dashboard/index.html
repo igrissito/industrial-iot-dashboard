@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Factory Floor Monitoring</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-1:      #fcfcfb;
+    --page-plane:     #f9f9f7;
+    --text-primary:   #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted:     #898781;
+    --gridline:       #e1e0d9;
+    --baseline:       #c3c2b7;
+    --border:         rgba(11,11,11,0.10);
+    --series-1: #2a78d6; /* device1 */
+    --series-2: #eb6834; /* device2 */
+    --series-3: #1baf7a; /* device3 */
+    --status-warning:  #fab219;
+    --status-critical: #d03b3b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-1:      #1a1a19;
+      --page-plane:     #0d0d0d;
+      --text-primary:   #ffffff;
+      --text-secondary: #c3c2b7;
+      --text-muted:     #898781;
+      --gridline:       #2c2c2a;
+      --baseline:       #383835;
+      --border: rgba(255,255,255,0.10);
+      --series-1: #3987e5;
+      --series-2: #d95926;
+      --series-3: #199e70;
+      --status-warning:  #fab219;
+      --status-critical: #e66767;
+    }
+  }
+  :root[data-theme="dark"] .viz-root {
+    color-scheme: dark;
+    --surface-1:      #1a1a19;
+    --page-plane:     #0d0d0d;
+    --text-primary:   #ffffff;
+    --text-secondary: #c3c2b7;
+    --text-muted:     #898781;
+    --gridline:       #2c2c2a;
+    --baseline:       #383835;
+    --border: rgba(255,255,255,0.10);
+    --series-1: #3987e5;
+    --series-2: #d95926;
+    --series-3: #199e70;
+    --status-warning:  #fab219;
+    --status-critical: #e66767;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--page-plane);
+    color: var(--text-primary);
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  body { padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .subtitle { color: var(--text-secondary); font-size: 13px; margin: 0 0 20px; }
+
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  .card {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px;
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .device-name { font-weight: 600; font-size: 14px; }
+  .stale { color: var(--text-muted); font-size: 11px; margin-left: auto; }
+  .metrics { display: flex; gap: 16px; }
+  .metric { flex: 1; }
+  .metric-label { color: var(--text-secondary); font-size: 11px; margin-bottom: 2px; }
+  .metric-value { font-size: 22px; font-weight: 600; font-variant-numeric: proportional-nums; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    margin-top: 10px;
+  }
+  .badge.critical { color: var(--status-critical); background: color-mix(in srgb, var(--status-critical) 15%, transparent); }
+  .badge.ok { color: var(--text-muted); }
+
+  .panel {
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 16px 20px 20px;
+  }
+  .panel-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 4px;
+  }
+  .panel-title { font-size: 14px; font-weight: 600; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); }
+  .legend-item { display: flex; align-items: center; gap: 6px; }
+  .legend-line { width: 14px; height: 2px; border-radius: 1px; }
+
+  #chart-wrap { position: relative; width: 100%; }
+  svg#chart { width: 100%; height: 320px; display: block; overflow: visible; }
+  .axis-text { fill: var(--text-muted); font-size: 10px; }
+  .grid-line { stroke: var(--gridline); stroke-width: 1; }
+  .baseline-line { stroke: var(--baseline); stroke-width: 1; }
+  .series-line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .end-dot { stroke-width: 2; }
+  .crosshair { stroke: var(--baseline); stroke-width: 1; pointer-events: none; }
+
+  #tooltip {
+    position: absolute;
+    pointer-events: none;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 12px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.15);
+    display: none;
+    min-width: 140px;
+    z-index: 10;
+  }
+  #tooltip .tt-time { color: var(--text-secondary); font-size: 11px; margin-bottom: 6px; }
+  #tooltip .tt-row { display: flex; align-items: center; gap: 6px; margin-top: 3px; }
+  #tooltip .tt-key { width: 12px; height: 2px; border-radius: 1px; flex: none; }
+  #tooltip .tt-val { font-weight: 600; margin-left: auto; }
+  #tooltip .tt-name { color: var(--text-secondary); }
+
+  details.table-toggle { margin-top: 16px; font-size: 12px; }
+  details.table-toggle summary { cursor: pointer; color: var(--text-secondary); }
+  table.data-table {
+    margin-top: 10px;
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 12px;
+  }
+  table.data-table th, table.data-table td {
+    text-align: left;
+    padding: 4px 8px;
+    border-bottom: 1px solid var(--gridline);
+    font-variant-numeric: tabular-nums;
+  }
+  table.data-table th { color: var(--text-secondary); font-weight: 600; }
+</style>
+</head>
+<body class="viz-root">
+  <h1>Factory Floor Monitoring</h1>
+  <p class="subtitle">Live readings from 3 simulated ESP32 devices, updated every 5 seconds.</p>
+
+  <div class="cards" id="cards"></div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <div class="panel-title">Temperature — last hour</div>
+      <div class="legend" id="legend"></div>
+    </div>
+    <div id="chart-wrap">
+      <svg id="chart" viewBox="0 0 760 320" preserveAspectRatio="none"></svg>
+      <div id="tooltip"></div>
+    </div>
+    <details class="table-toggle">
+      <summary>View as table</summary>
+      <table class="data-table" id="data-table">
+        <thead><tr><th>Time</th><th>Device</th><th>Temp (°C)</th><th>Humidity (%)</th><th>Vibration (g)</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </details>
+  </div>
+
+<script>
+const DEVICES = ["device1", "device2", "device3"];
+const SERIES_COLORS = {
+  device1: "var(--series-1)",
+  device2: "var(--series-2)",
+  device3: "var(--series-3)",
+};
+const LIVE_REFRESH_MS = 5000;
+const CHART_REFRESH_MS = 20000;
+const HISTORY_MINUTES = 60;
+
+const cardsEl = document.getElementById("cards");
+const legendEl = document.getElementById("legend");
+const svg = document.getElementById("chart");
+const tooltip = document.getElementById("tooltip");
+const tableBody = document.querySelector("#data-table tbody");
+
+function resolvedColor(cssVar) {
+  const m = cssVar.match(/var\((--[\w-]+)\)/);
+  return getComputedStyle(document.body).getPropertyValue(m[1]).trim();
+}
+
+function fmtTime(iso) {
+  const d = new Date(iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z");
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function relativeAge(iso) {
+  const then = new Date(iso.endsWith("Z") || iso.includes("+") ? iso : iso + "Z").getTime();
+  const secs = Math.round((Date.now() - then) / 1000);
+  if (secs < 60) return `${secs}s ago`;
+  return `${Math.round(secs / 60)}m ago`;
+}
+
+function buildCards() {
+  cardsEl.innerHTML = "";
+  for (const device of DEVICES) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.id = `card-${device}`;
+    card.innerHTML = `
+      <div class="card-head">
+        <span class="dot" style="background:${SERIES_COLORS[device]}"></span>
+        <span class="device-name"></span>
+        <span class="stale">no data yet</span>
+      </div>
+      <div class="metrics">
+        <div class="metric"><div class="metric-label">Temp (°C)</div><div class="metric-value" data-field="temperature_c">--</div></div>
+        <div class="metric"><div class="metric-label">Humidity (%)</div><div class="metric-value" data-field="humidity_pct">--</div></div>
+        <div class="metric"><div class="metric-label">Vibration (g)</div><div class="metric-value" data-field="vibration_g">--</div></div>
+      </div>
+      <div class="badge ok" data-badge>Nominal</div>
+    `;
+    card.querySelector(".device-name").textContent = device;
+    cardsEl.appendChild(card);
+  }
+}
+
+function buildLegend() {
+  legendEl.innerHTML = "";
+  for (const device of DEVICES) {
+    const item = document.createElement("div");
+    item.className = "legend-item";
+    const line = document.createElement("span");
+    line.className = "legend-line";
+    line.style.background = SERIES_COLORS[device];
+    const label = document.createElement("span");
+    label.textContent = device;
+    item.appendChild(line);
+    item.appendChild(label);
+    legendEl.appendChild(item);
+  }
+}
+
+async function refreshLive() {
+  try {
+    const res = await fetch("/api/latest");
+    const data = await res.json();
+    for (const reading of data.readings) {
+      const card = document.getElementById(`card-${reading.device_id}`);
+      if (!card) continue;
+      card.querySelector('[data-field="temperature_c"]').textContent = reading.temperature_c.toFixed(1);
+      card.querySelector('[data-field="humidity_pct"]').textContent = reading.humidity_pct.toFixed(1);
+      card.querySelector('[data-field="vibration_g"]').textContent = reading.vibration_g.toFixed(2);
+      card.querySelector(".stale").textContent = relativeAge(reading.received_at);
+      const badge = card.querySelector("[data-badge]");
+      if (reading.anomaly) {
+        badge.className = "badge critical";
+        badge.textContent = "⚠ Anomaly detected";
+      } else {
+        badge.className = "badge ok";
+        badge.textContent = "Nominal";
+      }
+    }
+  } catch (err) {
+    console.error("live refresh failed", err);
+  }
+}
+
+let chartSeries = {};
+
+function buildChart(readingsByDevice) {
+  const PAD = { l: 44, r: 12, t: 12, b: 24 };
+  const W = 760, H = 320;
+  const plotW = W - PAD.l - PAD.r;
+  const plotH = H - PAD.t - PAD.b;
+
+  let allTemps = [];
+  let allTimes = [];
+  for (const device of DEVICES) {
+    for (const r of readingsByDevice[device] || []) {
+      allTemps.push(r.temperature_c);
+      allTimes.push(new Date(r.received_at + "Z").getTime());
+    }
+  }
+  if (allTemps.length === 0) {
+    svg.innerHTML = `<text x="380" y="160" text-anchor="middle" class="axis-text">No data yet</text>`;
+    return;
+  }
+
+  const now = Date.now();
+  const tMin = now - HISTORY_MINUTES * 60 * 1000;
+  const tMax = now;
+  let yMin = Math.floor(Math.min(...allTemps) / 5) * 5 - 5;
+  let yMax = Math.ceil(Math.max(...allTemps) / 5) * 5 + 5;
+
+  const x = (t) => PAD.l + ((t - tMin) / (tMax - tMin)) * plotW;
+  const y = (v) => PAD.t + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+
+  let svgParts = [];
+
+  // gridlines + y ticks
+  const steps = 4;
+  for (let i = 0; i <= steps; i++) {
+    const val = yMin + ((yMax - yMin) * i) / steps;
+    const yPos = y(val);
+    svgParts.push(`<line x1="${PAD.l}" y1="${yPos}" x2="${W - PAD.r}" y2="${yPos}" class="grid-line" />`);
+    svgParts.push(`<text x="${PAD.l - 8}" y="${yPos + 3}" text-anchor="end" class="axis-text">${Math.round(val)}</text>`);
+  }
+  // x ticks (start, middle, end)
+  for (const frac of [0, 0.5, 1]) {
+    const t = tMin + (tMax - tMin) * frac;
+    const xPos = x(t);
+    svgParts.push(`<text x="${xPos}" y="${H - 6}" text-anchor="middle" class="axis-text">${new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</text>`);
+  }
+  svgParts.push(`<line x1="${PAD.l}" y1="${PAD.t + plotH}" x2="${W - PAD.r}" y2="${PAD.t + plotH}" class="baseline-line" />`);
+
+  chartSeries = {};
+  for (const device of DEVICES) {
+    const points = (readingsByDevice[device] || []).filter(r => new Date(r.received_at + "Z").getTime() >= tMin);
+    if (points.length === 0) continue;
+    const color = resolvedColor(SERIES_COLORS[device]);
+    const path = points.map((r, i) => {
+      const px = x(new Date(r.received_at + "Z").getTime());
+      const py = y(r.temperature_c);
+      return `${i === 0 ? "M" : "L"}${px.toFixed(1)},${py.toFixed(1)}`;
+    }).join(" ");
+    svgParts.push(`<path d="${path}" class="series-line" stroke="${color}" />`);
+    const last = points[points.length - 1];
+    const lx = x(new Date(last.received_at + "Z").getTime());
+    const ly = y(last.temperature_c);
+    svgParts.push(`<circle cx="${lx}" cy="${ly}" r="4" fill="${color}" class="end-dot" stroke="var(--surface-1)" />`);
+
+    chartSeries[device] = {
+      color,
+      points: points.map(r => ({
+        t: new Date(r.received_at + "Z").getTime(),
+        temp: r.temperature_c,
+        humidity: r.humidity_pct,
+        vibration: r.vibration_g,
+        received_at: r.received_at,
+      })),
+    };
+  }
+
+  svg.innerHTML = svgParts.join("\n");
+  svg.dataset.xMin = tMin;
+  svg.dataset.xMax = tMax;
+  svg.dataset.padL = PAD.l;
+  svg.dataset.padR = PAD.r;
+  svg.dataset.plotW = plotW;
+}
+
+function updateTable(readingsByDevice) {
+  const rows = [];
+  for (const device of DEVICES) {
+    for (const r of readingsByDevice[device] || []) {
+      rows.push(r);
+    }
+  }
+  rows.sort((a, b) => a.received_at < b.received_at ? 1 : -1);
+  tableBody.innerHTML = "";
+  for (const r of rows.slice(0, 200)) {
+    const tr = document.createElement("tr");
+    const cells = [fmtTime(r.received_at + "Z"), r.device_id, r.temperature_c.toFixed(1), r.humidity_pct.toFixed(1), r.vibration_g.toFixed(2)];
+    for (const c of cells) {
+      const td = document.createElement("td");
+      td.textContent = c;
+      tr.appendChild(td);
+    }
+    tableBody.appendChild(tr);
+  }
+}
+
+async function refreshChart() {
+  try {
+    const byDevice = {};
+    for (const device of DEVICES) {
+      const res = await fetch(`/api/history/${device}?minutes=${HISTORY_MINUTES}`);
+      const data = await res.json();
+      byDevice[device] = data.readings;
+    }
+    buildChart(byDevice);
+    updateTable(byDevice);
+  } catch (err) {
+    console.error("chart refresh failed", err);
+  }
+}
+
+function nearestPoints(clientX) {
+  const rect = svg.getBoundingClientRect();
+  const svgX = ((clientX - rect.left) / rect.width) * 760;
+  const tMin = Number(svg.dataset.xMin), tMax = Number(svg.dataset.xMax);
+  const padL = Number(svg.dataset.padL), plotW = Number(svg.dataset.plotW);
+  if (!tMax || svgX < padL || svgX > padL + plotW) return null;
+  const t = tMin + ((svgX - padL) / plotW) * (tMax - tMin);
+  const result = { t, series: [] };
+  for (const device of DEVICES) {
+    const s = chartSeries[device];
+    if (!s || s.points.length === 0) continue;
+    let nearest = s.points[0];
+    for (const p of s.points) {
+      if (Math.abs(p.t - t) < Math.abs(nearest.t - t)) nearest = p;
+    }
+    result.series.push({ device, color: s.color, point: nearest });
+  }
+  return result;
+}
+
+svg.addEventListener("mousemove", (evt) => {
+  const found = nearestPoints(evt.clientX);
+  if (!found || found.series.length === 0) {
+    tooltip.style.display = "none";
+    return;
+  }
+  const timeLabel = new Date(found.t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  tooltip.innerHTML = "";
+  const timeEl = document.createElement("div");
+  timeEl.className = "tt-time";
+  timeEl.textContent = timeLabel;
+  tooltip.appendChild(timeEl);
+  for (const s of found.series) {
+    const row = document.createElement("div");
+    row.className = "tt-row";
+    const key = document.createElement("span");
+    key.className = "tt-key";
+    key.style.background = s.color;
+    const name = document.createElement("span");
+    name.className = "tt-name";
+    name.textContent = s.device;
+    const val = document.createElement("span");
+    val.className = "tt-val";
+    val.textContent = `${s.point.temp.toFixed(1)}°C`;
+    row.appendChild(key);
+    row.appendChild(name);
+    row.appendChild(val);
+    tooltip.appendChild(row);
+  }
+  const wrapRect = document.getElementById("chart-wrap").getBoundingClientRect();
+  tooltip.style.left = `${evt.clientX - wrapRect.left + 12}px`;
+  tooltip.style.top = `${evt.clientY - wrapRect.top - 12}px`;
+  tooltip.style.display = "block";
+});
+svg.addEventListener("mouseleave", () => { tooltip.style.display = "none"; });
+
+buildCards();
+buildLegend();
+refreshLive();
+refreshChart();
+setInterval(refreshLive, LIVE_REFRESH_MS);
+setInterval(refreshChart, CHART_REFRESH_MS);
+</script>
+</body>
+</html>
